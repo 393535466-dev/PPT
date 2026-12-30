@@ -1,0 +1,40 @@
+{
+  "name": "ppt",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node smoke.mjs",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/393535466-dev/PPT.git"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/393535466-dev/PPT/issues"
+  },
+  "homepage": "https://github.com/393535466-dev/PPT#readme",
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.4.0",
+    "echarts": "^6.1.0",
+    "gsap": "^3.15.1",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.96.0",
+    "pptx-viewer-core": "^5.1.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "reveal.js": "^6.0.2",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "pptxgenjs": "^4.0.1",
+    "prettier": "^3.10.3"
+  }
+}
