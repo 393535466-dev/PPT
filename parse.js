@@ -12,7 +12,7 @@ ec.use([
   LegendComponent,
   SVGRenderer,
 ]);
-function graph(e) {
+function graph(e, animation = false) {
   const c = e.chartData,
     pie = /pie|doughnut/i.test(c.chartType);
   const type = pie ? "pie" : /line|area/i.test(c.chartType) ? "line" : "bar";
@@ -24,7 +24,9 @@ function graph(e) {
   });
   try {
     chart.setOption({
-      animation: false,
+      animation,
+      animationDuration: 1400,
+      animationEasing: "cubicOut",
       color: ["#8063ff", "#54c4b6", "#ff9062"],
       legend: { show: c.series.length > 1 },
       ...(pie
@@ -106,6 +108,7 @@ export async function parse(file) {
       if (e.chartData)
         try {
           a.img = graph(e);
+          a.graph = graph(e, true);
         } catch {}
       if (a.img || a.rows || a.text || a.fill || a.stroke) els.push(a);
       else missing++;

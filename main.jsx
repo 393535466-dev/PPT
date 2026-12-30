@@ -1,3 +1,5 @@
+import { enrich, motion, handleProduct } from "./motion";
+import { readFiles } from "./importer";
 import React, {
   useState,
   useRef,
@@ -60,7 +62,11 @@ function Frame({ html, w, h, run, effect, speed }) {
     resize();
     fit(inner);
     const ctx = gsap.context(() => {
-      if (run) animate(inner, effect, speed, gsap);
+      if (run) {
+        enrich(inner);
+        animate(inner, effect, speed, gsap);
+        motion(inner, gsap, speed, effect !== "none");
+      }
     }, wrap);
     return () => {
       ro.disconnect();
@@ -92,35 +98,107 @@ function App() {
     [play, present] = useState(""),
     [side, setSide] = useState("");
   const [thinking, think] = useState(false);
-  async function design() {
-    const lines = d.slides[i].els
-      .filter((e) => e.text?.trim())
-      .map((e) => e.text.slice(0, 350))
-      .slice(0, 55);
-    if (!lines.length) return notify("此页没有可分析的文字，请使用原稿布局");
-    think(true);
-    try {
-      const response = await fetch("/api/layout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lines }),
+  const [story, setStory] = useState(false),
+    [spots, setSpots] = useState({}),
+    [placing, place] = useState(false),
+    [status, progress] = useState("");
+  const points = spots[i] || [];
+  const slide = d.slides[i];
+  function updatePlan(values) {
+    setD((old) => ({
+      ...old,
+      slides: old.slides.map((s, k) =>
+        i === k ? { ...s, plan: { ...s.plan, ...values } } : s,
+      ),
+    }));
+  }
+
+  function editSpot(k, changes) {
+    setSpots({
+      ...spots,
+      [i]: changes
+        ? points.map((p, j) => (j === k ? { ...p, ...changes } : p))
+        : points.filter((_, j) => j !== k),
+    });
+  }
+  function interact(e) {
+    const target = e.target.closest("[data-jump]");
+    if (placing) {
+      const r = e.currentTarget.getBoundingClientRect();
+      const clamp = (v) => Math.min(96, Math.max(4, 100 * v));
+      setSpots({
+        ...spots,
+        [i]: [
+          ...points,
+          {
+            x: clamp((e.clientX - r.left) / r.width),
+            y: clamp((e.clientY - r.top) / r.height),
+            to: (i + 1) % n,
+            label: "查看详情",
+          },
+        ],
       });
-      if (!response.ok) throw Error();
-      const plan = await response.json();
-      setD((prev) =>
-        prev !== d
-          ? prev
-          : {
-              ...prev,
-              slides: prev.slides.map((s, j) => (j === i ? { ...s, plan } : s)),
-            },
+      place(false);
+      return;
+    }
+    if (handleProduct(e.target)) return;
+    if (target) go(+target.dataset.jump);
+  }
+  async function design(all = false) {
+    think(true);
+    let done = 0;
+    try {
+      for (const j of all ? d.slides.map((_, j) => j) : [i]) {
+        const s = d.slides[j];
+        const lines = (s.preview ? s.lines : s.els.map((e) => e.text))
+          .filter((x) => x?.trim())
+          .map((x) => x.slice(0, 350))
+          .slice(0, 55);
+        const image =
+          s.preview ||
+          s.els.find(
+            (e) =>
+              e.img?.startsWith("data:image/") &&
+              !e.graph &&
+              e.img.length < 1100000 &&
+              /^data:image\/(png|jpeg|webp);base64,/.test(e.img),
+          )?.img;
+        if (!image && !lines.length) continue;
+        progress("正在设计第 " + (j + 1) + " 页");
+        const response = await fetch("/api/layout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lines,
+            image,
+            visual: !!s.preview || !lines.length,
+          }),
+        });
+        if (!response.ok) throw Error();
+        const plan = { trend: s.plan?.trend, ...(await response.json()) };
+        setD((prev) => ({
+          ...prev,
+          slides: prev.slides.map((slide, k) =>
+            j === k ? { ...slide, plan } : slide,
+          ),
+        }));
+        setOriginal(false);
+        done++;
+      }
+      notify(
+        done
+          ? "已完成 " + done + " 页的本地 AI 排版"
+          : "此页没有可分析的文字或图片",
       );
-      setOriginal(false);
-      notify("已完成第 " + (i + 1) + " 页的本地 AI 排版");
     } catch {
-      notify("本地 AI 未就绪，请运行 vision.command 后重试");
+      notify(
+        "本地模型未返回有效版式，已完成 " +
+          done +
+          " 页。请确认 vision.command 正在运行",
+      );
     } finally {
       think(false);
+      progress("");
     }
   }
   const input = useRef(),
@@ -128,11 +206,11 @@ function App() {
     frame = useRef();
   const w = original ? d.w : 1280,
     h = original ? d.h : 720,
-    opts = { theme, original, w, h, effect, speed, auto },
+    opts = { theme, original, w, h, effect, speed, auto, story, spots },
     n = d.slides.length;
   const pages = useMemo(
-    () => d.slides.map((s, j) => markup(s, j, theme, original)),
-    [d, theme, original],
+    () => d.slides.map((s, j) => markup(s, j, theme, original, spots[j])),
+    [d, theme, original, spots],
   );
   const go = (j) => index(Math.min(n - 1, Math.max(0, j)));
   const notify = (t) => {
@@ -140,13 +218,15 @@ function App() {
     clearTimeout(toast.current);
     toast.current = setTimeout(() => message(""), 4800);
   };
-  async function load(file) {
-    if (!file || loading || thinking) return;
+  async function load(files) {
+    const file = Array.from(files);
+    if (!file.length || loading || thinking) return;
     busy(true);
     hover(false);
     try {
-      const { parse } = await import("./parse");
-      const next = await parse(file);
+      const next = await readFiles(file, progress);
+      setSpots({});
+      place(false);
       setD(next);
       index(0);
       setOriginal(true);
@@ -164,10 +244,11 @@ function App() {
       notify(
         /^请|^没有|^文档/.test(e.message)
           ? e.message
-          : "无法读取文稿，请另存为未加密的 PPTX 再试",
+          : "无法读取文件，请检查格式或移除文档密码",
       );
     } finally {
       busy(false);
+      progress("");
     }
   }
   function exportFile() {
@@ -176,7 +257,7 @@ function App() {
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = d.name.replace(/\.pptx?$/i, "") + ".html";
+    a.download = d.name.replace(/\.[a-z0-9]+$/i, "") + ".html";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
     notify("已生成独立 HTML，可离线演示");
@@ -227,7 +308,7 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         hover(false);
-        load(e.dataTransfer.files[0]);
+        load(e.dataTransfer.files);
       }}
     >
       <style>{styles}</style>
@@ -250,16 +331,22 @@ function App() {
           <input
             hidden
             type="file"
-            accept=".pptx,.ppt"
+            multiple
+            accept=".pptx,.ppt,.pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.avif"
             ref={input}
             onChange={(e) => {
-              load(e.target.files[0]);
+              load(e.target.files);
               e.target.value = "";
             }}
           />
-          <button className="btn" onClick={() => input.current.click()}>
+          <button
+            className="btn"
+            disabled={thinking}
+            title="支持 PPT、PDF 或多张图片"
+            onClick={() => input.current.click()}
+          >
             <ArrowUpFromLine />
-            导入 PPT
+            导入文件
           </button>
           <button className="btn primary" onClick={exportFile}>
             <Download />
@@ -330,7 +417,8 @@ function App() {
           </div>
           <div className="stage">
             <div
-              className="canvas"
+              className={"canvas " + (placing ? "placing" : "")}
+              onClick={interact}
               style={{ width: "min(100%, " + (100 * w) / h + "cqh)" }}
             >
               <Frame
@@ -365,6 +453,67 @@ function App() {
             <Settings2 size={18} />
             演示设置
           </div>
+          <section className="newtools">
+            <h3>
+              <MonitorPlay />
+              放映方式
+            </h3>
+            <div className="switcher">
+              <button
+                className={!story ? "sel" : ""}
+                onClick={() => setStory(false)}
+              >
+                经典翻页
+              </button>
+              <button
+                className={story ? "sel" : ""}
+                onClick={() => setStory(true)}
+              >
+                滚动叙事
+              </button>
+            </div>
+            <button
+              className="spotbtn"
+              onClick={() => {
+                place(!placing);
+                setSide("");
+              }}
+            >
+              <MousePointer2 size={15} />
+              {placing ? "取消放置" : "添加交互热点"}
+            </button>
+            {points.map((pt, k) => (
+              <div className="spotedit" key={k}>
+                <input
+                  maxLength={12}
+                  aria-label={"热点文字" + (k + 1)}
+                  value={pt.label}
+                  onChange={(e) => editSpot(k, { label: e.target.value })}
+                />
+                <select
+                  aria-label={"跳转页面" + (k + 1)}
+                  value={pt.to}
+                  onChange={(e) => editSpot(k, { to: Number(e.target.value) })}
+                >
+                  {pages.map((_, j) => (
+                    <option key={j} value={j}>
+                      → 第 {j + 1} 页
+                    </option>
+                  ))}
+                </select>
+                <button aria-label="删除热点" onClick={() => editSpot(k, null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
+            <p className="tip">
+              {placing
+                ? "在画布上点击要放置的位置"
+                : story
+                  ? "放映后滚动浏览，或用 ↑ ↓ 切换章节"
+                  : "将截图用热点串联，点击可跳转页面"}
+            </p>
+          </section>
           <section>
             <h3>
               <PanelsTopLeft />
@@ -375,7 +524,7 @@ function App() {
                 className={original ? "sel" : ""}
                 onClick={() =>
                   d === demo
-                    ? notify("示例使用动态主题，导入 PPT 后可保留原稿布局")
+                    ? notify("示例使用动态主题，导入文件 后可保留原稿布局")
                     : setOriginal(true)
                 }
               >
@@ -389,10 +538,69 @@ function App() {
               </button>
             </div>
             {d !== demo && (
-              <button disabled={thinking} onClick={design} className="ai">
-                <Sparkles size={15} />
-                {thinking ? "本地模型分析中…" : "AI 重排当前页"}
-              </button>
+              <div className="airow">
+                <button
+                  disabled={thinking}
+                  onClick={() => design()}
+                  className="ai"
+                >
+                  <Sparkles size={15} />
+                  {thinking ? status : "AI 重排当前页"}
+                </button>
+                {!thinking && n > 1 && (
+                  <button className="ai" onClick={() => design(true)}>
+                    全部页面
+                  </button>
+                )}
+              </div>
+            )}
+            {!original && slide.preview && (
+              <details className="brief" open={!!slide.plan}>
+                <summary>编辑视觉文案与趋势图</summary>
+                <label>
+                  标题
+                  <input
+                    value={slide.plan?.headline ?? slide.title.slice(0, 38)}
+                    maxLength={38}
+                    onChange={(e) => updatePlan({ headline: e.target.value })}
+                  />
+                </label>
+                <label>
+                  说明
+                  <textarea
+                    rows={3}
+                    maxLength={105}
+                    value={
+                      slide.plan?.caption ??
+                      slide.lines.slice(1, 4).join(" ").slice(0, 105)
+                    }
+                    onChange={(e) => updatePlan({ caption: e.target.value })}
+                  />
+                </label>
+                <label>
+                  趋势值（选填，按顺序输入）
+                  <input
+                    placeholder="例如 12, 30, 42"
+                    value={slide.plan?.trend || ""}
+                    maxLength={80}
+                    onChange={(e) => updatePlan({ trend: e.target.value })}
+                  />
+                </label>
+                <button
+                  className="spotbtn"
+                  onClick={() =>
+                    updatePlan({
+                      layout:
+                        slide.plan?.layout === "poster" ? "hero" : "poster",
+                    })
+                  }
+                >
+                  交换图文位置
+                </button>
+                <p className="tip">
+                  请对照原图核对 AI 草稿和数据。趋势图支持 2–8 个数值。
+                </p>
+              </details>
             )}
             <h4>视觉主题</h4>
             <div className="themes">
@@ -472,7 +680,7 @@ function App() {
           </section>
           {auto && <p className="hint">放映时每 6 秒自动翻页，循环播放</p>}
           <footer>
-            <ShieldCheck size={15} /> 文件仅在本地处理
+            <ShieldCheck size={15} /> PPT · PDF · 图片均在本地处理
           </footer>
         </aside>
         {side && (
@@ -495,7 +703,7 @@ function App() {
           ) : (
             <ArrowUpFromLine />
           )}
-          {loading ? "正在解析幻灯片…" : "松开鼠标导入 PPT"}
+          {loading ? "正在解析 " + status : "松开导入 PPT、PDF 或图片"}
         </div>
       )}
       {play && (

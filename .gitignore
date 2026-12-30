@@ -4,3 +4,4 @@ dist/
 .DS_Store
 .slide-key
 SlideMotion 示例.html
+public/pdfjs/

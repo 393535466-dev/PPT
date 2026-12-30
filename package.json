@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "node smoke.mjs",
+    "test": "node smoke.mjs && node immersive.mjs",
     "dev": "vite",
     "build": "vite build"
   },
@@ -25,6 +25,7 @@
     "gsap": "^3.15.1",
     "jszip": "^3.10.2",
     "lucide-react": "^1.96.0",
+    "pdfjs-dist": "^6.5.438",
     "pptx-viewer-core": "^5.1.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -33,8 +34,12 @@
     "vite": "^8.4.6"
   },
   "devDependencies": {
+    "pdf-lib": "^1.17.1",
     "playwright": "^1.66.1",
-    "pptxgenjs": "^4.0.1",
+    "pptxgenjs": "4.0.0",
     "prettier": "^3.10.3"
+  },
+  "overrides": {
+    "image-size": "2.4.0"
   }
 }
